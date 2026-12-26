@@ -1,8 +1,16 @@
-export type LanguageCode = "hi" | "mr";
+export type DictionaryLanguage = "en" | "hi" | "mr";
 
-export type TranslationRequest = {
-  selectedText: string;
-  context: string;
+export type DictionaryAnchor = {
+  top: number;
+  right: number;
+  bottom: number;
+  left: number;
+};
+
+export type DictionaryRequest = {
+  word: string;
+  language: DictionaryLanguage;
+  anchor: DictionaryAnchor;
 };
 
 export type ReaderParagraph = {

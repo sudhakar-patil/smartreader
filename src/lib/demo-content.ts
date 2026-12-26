@@ -1,4 +1,4 @@
-import type { LanguageCode, ReaderDocument } from "@/types/reader";
+import type { ReaderDocument } from "@/types/reader";
 
 export const DEMO_BOOK = {
   title: "The quiet art of beginning",
@@ -44,7 +44,3 @@ export const DEMO_DOCUMENT: ReaderDocument = {
     },
   ],
 };
-
-export function getLanguageName(language: LanguageCode) {
-  return language === "hi" ? "Hindi" : "Marathi";
-}

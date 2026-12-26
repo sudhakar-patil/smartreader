@@ -15,7 +15,7 @@ const geistMono = Geist_Mono({
 export const metadata: Metadata = {
   title: "SmartReader — English, made easier",
   description:
-    "A calmer way to read English PDFs, with Hindi and Marathi translations close at hand.",
+    "Read English PDFs and look up individual words in English, Hindi, or Marathi.",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

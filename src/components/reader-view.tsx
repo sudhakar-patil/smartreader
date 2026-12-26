@@ -1,54 +1,72 @@
 "use client";
 
-import { useState, type MouseEvent } from "react";
+import { useEffect, useRef, useState, type MouseEvent } from "react";
 import {
   ArrowLeft,
   BookOpen,
   Check,
   ChevronLeft,
   ChevronRight,
+  Maximize,
   Minus,
+  Minimize,
+  Moon,
   Plus,
-  Sparkles,
+  Sun,
   Type,
 } from "lucide-react";
-import { getLanguageName } from "@/lib/demo-content";
+import { normalizeSelectedWord } from "@/lib/dictionary-provider";
 import type {
-  LanguageCode,
+  DictionaryLanguage,
+  DictionaryRequest,
   ReaderDocument,
-  TranslationRequest,
 } from "@/types/reader";
 
 type ReaderViewProps = {
   document: ReaderDocument;
-  language: LanguageCode;
-  onLanguageChange: (language: LanguageCode) => void;
+  dictionaryLanguage: DictionaryLanguage;
+  initialPageIndex: number;
+  isImmersive: boolean;
   onBack: () => void;
-  onTranslate: (request: TranslationRequest) => void;
+  onDictionaryLanguageChange: (language: DictionaryLanguage) => void;
+  onProgressChange: (documentId: string, pageIndex: number) => void;
+  onToggleImmersive: (isImmersive: boolean) => void;
+  onLookupWord: (request: DictionaryRequest) => void;
   onNotice: (message: string) => void;
-};
-
-type TranslateAction = {
-  top: number;
-  left: number;
-  request: TranslationRequest;
 };
 
 export function ReaderView({
   document,
-  language,
-  onLanguageChange,
+  dictionaryLanguage,
+  initialPageIndex,
+  isImmersive,
   onBack,
-  onTranslate,
+  onDictionaryLanguageChange,
+  onProgressChange,
+  onToggleImmersive,
+  onLookupWord,
   onNotice,
 }: ReaderViewProps) {
   const [fontSize, setFontSize] = useState(19);
-  const [pageIndex, setPageIndex] = useState(0);
-  const [translateAction, setTranslateAction] = useState<TranslateAction | null>(
-    null,
+  const [pageIndex, setPageIndex] = useState(() =>
+    Math.min(
+      Math.max(0, initialPageIndex),
+      Math.max(0, document.pages.length - 1),
+    ),
   );
   const [showSettings, setShowSettings] = useState(false);
+  const [isNightMode, setIsNightMode] = useState(false);
+  const pendingLookupTimerRef = useRef<number | null>(null);
   const currentPage = document.pages[pageIndex];
+
+  useEffect(
+    () => () => {
+      if (pendingLookupTimerRef.current !== null) {
+        window.clearTimeout(pendingLookupTimerRef.current);
+      }
+    },
+    [],
+  );
 
   if (!currentPage) {
     return (
@@ -67,6 +85,7 @@ export function ReaderView({
   function captureSelection() {
     const selection = window.getSelection();
     const selectedText = selection?.toString().trim();
+    const word = selectedText ? normalizeSelectedWord(selectedText) : null;
     const range = selection?.rangeCount ? selection.getRangeAt(0) : null;
     const ancestor = range?.commonAncestorContainer;
     const selectionElement =
@@ -75,55 +94,67 @@ export function ReaderView({
         : ancestor?.parentElement;
     const readerCopy = selectionElement?.closest(".reader-copy");
 
-    if (!selectedText || !range || !readerCopy) {
-      setTranslateAction(null);
+    if (!word || !range || !readerCopy) {
+      if (selectedText && readerCopy) {
+        onNotice("Select one English word to look up its meaning.");
+      }
       return;
     }
 
     const rect = range.getBoundingClientRect();
-    const selectedParagraphs = Array.from(
-      readerCopy.querySelectorAll<HTMLElement>("[data-paragraph-id]"),
-    ).filter((paragraph) => range.intersectsNode(paragraph));
-    const context = selectedParagraphs
-      .map((paragraph) => paragraph.textContent?.trim())
-      .filter((text): text is string => Boolean(text))
-      .join(" ");
-
-    if (!context) {
-      setTranslateAction(null);
-      return;
-    }
-
-    setTranslateAction({
-      top: Math.max(12, rect.top - 48),
-      left: Math.min(
-        Math.max(12, rect.left + rect.width / 2 - 65),
-        window.innerWidth - 142,
-      ),
-      request: {
-        selectedText,
-        context,
+    onLookupWord({
+      word,
+      language: dictionaryLanguage,
+      anchor: {
+        top: rect.top,
+        right: rect.right,
+        bottom: rect.bottom,
+        left: rect.left,
       },
     });
   }
 
-  function handleMouseUp(event: MouseEvent<HTMLElement>) {
-    if ((event.target as HTMLElement).closest(".translate-selection")) return;
-    captureSelection();
+  function clearPendingLookup() {
+    if (pendingLookupTimerRef.current !== null) {
+      window.clearTimeout(pendingLookupTimerRef.current);
+      pendingLookupTimerRef.current = null;
+    }
   }
 
   function handleTouchEnd() {
+    clearPendingLookup();
     window.setTimeout(captureSelection, 0);
   }
 
-  function startTranslation() {
-    if (!translateAction) return;
-    onTranslate(translateAction.request);
-    setTranslateAction(null);
+  function handleMouseUp(event: MouseEvent<HTMLDivElement>) {
+    clearPendingLookup();
+    if (event.detail > 1) return;
+    pendingLookupTimerRef.current = window.setTimeout(() => {
+      pendingLookupTimerRef.current = null;
+      captureSelection();
+    }, 500);
+  }
+
+  function handleDoubleClick() {
+    clearPendingLookup();
+    captureSelection();
+  }
+
+  function changePage(nextPageIndex: number) {
+    const nextIndex = Math.min(
+      Math.max(0, nextPageIndex),
+      Math.max(0, document.pages.length - 1),
+    );
+    setPageIndex(nextIndex);
+    if (document.source === "pdf") {
+      onProgressChange(document.id, nextIndex);
+    }
   }
 
   return (
-    <main className="reader-page">
+    <main
+      className={`reader-page${isNightMode ? " is-night" : ""}${isImmersive ? " is-immersive" : ""}`}
+    >
       <header className="reader-topbar">
         <button className="back-button" onClick={onBack}>
           <ArrowLeft size={18} />
@@ -138,18 +169,26 @@ export function ReaderView({
           </span>
         </div>
         <div className="reader-tools">
-          <label className="reader-language-select">
-            <span className="sr-only">Translation language</span>
-            <select
-              value={language}
-              onChange={(event) =>
-                onLanguageChange(event.target.value as LanguageCode)
-              }
-            >
-              <option value="hi">हिन्दी</option>
-              <option value="mr">मराठी</option>
-            </select>
-          </label>
+          <button
+            className={`reader-tool-button mobile-reader-tool${isNightMode ? " is-active" : ""}`}
+            aria-label={isNightMode ? "Turn off night mode" : "Turn on night mode"}
+            aria-pressed={isNightMode}
+            onClick={() => setIsNightMode((current) => !current)}
+          >
+            {isNightMode ? <Sun size={17} /> : <Moon size={17} />}
+          </button>
+          <button
+            className="reader-tool-button mobile-reader-tool"
+            aria-label={
+              isImmersive
+                ? "Exit full-screen reading"
+                : "Enter full-screen reading"
+            }
+            aria-pressed={isImmersive}
+            onClick={() => onToggleImmersive(!isImmersive)}
+          >
+            {isImmersive ? <Minimize size={17} /> : <Maximize size={17} />}
+          </button>
           <button
             className={`reader-tool-button${showSettings ? " is-active" : ""}`}
             aria-label="Reading settings"
@@ -180,10 +219,28 @@ export function ReaderView({
             <Plus size={15} />
           </button>
           <span className="settings-divider" />
-          <span className="settings-language">
-            <Sparkles size={14} />
-            {getLanguageName(language)} translations
-          </span>
+          <label className="settings-language-control">
+            <span>Meaning</span>
+            <select
+              className="reader-language-select"
+              aria-label="Dictionary language"
+              value={dictionaryLanguage}
+              onChange={(event) => {
+                const language = event.target.value;
+                if (
+                  language === "en" ||
+                  language === "hi" ||
+                  language === "mr"
+                ) {
+                  onDictionaryLanguageChange(language);
+                }
+              }}
+            >
+              <option value="en">English</option>
+              <option value="hi">Hindi</option>
+              <option value="mr">Marathi</option>
+            </select>
+          </label>
         </div>
       ) : null}
 
@@ -193,7 +250,7 @@ export function ReaderView({
             <BookOpen size={16} />
           </span>
           <strong>Read gently</strong>
-          <span>Select a sentence, then choose Translate.</span>
+          <span>Select or double-click one English word to see its meaning.</span>
         </aside>
 
         <article className="reading-paper">
@@ -215,6 +272,7 @@ export function ReaderView({
             className="reader-copy"
             style={{ fontSize: `${fontSize}px` }}
             onMouseUp={handleMouseUp}
+            onDoubleClick={handleDoubleClick}
             onTouchEnd={handleTouchEnd}
           >
             {currentPage.paragraphs.map((paragraph) => (
@@ -257,20 +315,14 @@ export function ReaderView({
           <button
             aria-label="Previous page"
             disabled={pageIndex === 0}
-            onClick={() => {
-              setPageIndex((index) => index - 1);
-              setTranslateAction(null);
-            }}
+            onClick={() => changePage(pageIndex - 1)}
           >
             <ChevronLeft size={16} />
           </button>
           <button
             aria-label="Next page"
             disabled={pageIndex >= document.pages.length - 1}
-            onClick={() => {
-              setPageIndex((index) => index + 1);
-              setTranslateAction(null);
-            }}
+            onClick={() => changePage(pageIndex + 1)}
           >
             <ChevronRight size={16} />
           </button>
@@ -286,17 +338,6 @@ export function ReaderView({
         ) : null}
       </footer>
 
-      {translateAction ? (
-        <button
-          className="translate-selection"
-          style={{ top: translateAction.top, left: translateAction.left }}
-          onMouseDown={(event) => event.preventDefault()}
-          onClick={startTranslation}
-        >
-          <Sparkles size={15} />
-          Translate
-        </button>
-      ) : null}
     </main>
   );
 }

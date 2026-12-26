@@ -11,6 +11,11 @@ export type PdfImportProgress =
   | { phase: "downloading" }
   | { phase: "extracting"; currentPage: number; totalPages: number };
 
+export type ImportedPdf = {
+  document: ReaderDocument;
+  file: Blob;
+};
+
 type PdfTextItem = {
   str: string;
   hasEOL?: boolean;
@@ -189,7 +194,7 @@ async function parsePdf(
 export async function importPdfFile(
   file: File,
   onProgress?: (progress: PdfImportProgress) => void,
-) {
+): Promise<ImportedPdf> {
   if (file.size > MAX_PDF_BYTES) {
     throw new Error("PDFs must be 40 MB or smaller.");
   }
@@ -197,11 +202,15 @@ export async function importPdfFile(
     throw new Error("Choose a PDF file to continue.");
   }
 
-  return parsePdf(
+  const document = await parsePdf(
     new Uint8Array(await file.arrayBuffer()),
     file.name.replace(/\.pdf$/i, "") || "Untitled PDF",
     onProgress,
   );
+  return {
+    document,
+    file: file.slice(0, file.size, file.type || "application/pdf"),
+  };
 }
 
 export async function importPdfUrl(
@@ -249,9 +258,15 @@ export async function importPdfUrl(
   }
   filename = filename.replace(/\.pdf$/i, "").trim();
 
-  return parsePdf(
+  const document = await parsePdf(
     bytes,
     filename || url.hostname,
     onProgress,
   );
+  const buffer = new ArrayBuffer(bytes.byteLength);
+  new Uint8Array(buffer).set(bytes);
+  return {
+    document,
+    file: new Blob([buffer], { type: "application/pdf" }),
+  };
 }

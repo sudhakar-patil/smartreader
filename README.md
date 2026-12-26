@@ -1,7 +1,7 @@
 # SmartReader
 
 SmartReader turns selectable English PDF text into a reflowable reading view
-and can translate a selected passage into Hindi or Marathi.
+and looks up individual English words.
 
 ## Run locally
 
@@ -12,20 +12,18 @@ npm run dev
 
 Open <http://localhost:3000>.
 
-## Translation
+## Word dictionary
 
-The reader uses Chrome’s built-in Translator API for on-device English to Hindi
-and Marathi translation. The PDF and selected text stay on the device; Chrome
-may download the language model the first time you translate. There is no API
-key or per-character charge. Translation input is checked against the browser’s
-device-specific quota and split at sentence or word boundaries when needed;
-browsers reporting no quota limit can translate the full selected passage.
-
-Use current Chrome on desktop (version 138 or later), compatible Edge (version
-148 or later), or Chrome for Android (version 161 or later on supported
-devices). Other browsers or devices may not provide the Translator API;
-SmartReader reports this rather than silently sending passages to a cloud
-service.
+Choose English, Hindi, or Marathi as your dictionary language, then select or
+double-click one English word in the reader. Only its meaning appears in a
+simple callout, which fades away after five seconds. The language preference is
+saved in this browser. English definitions use the Free
+Dictionary API (definitions sourced from Wiktionary); Hindi and Marathi
+meanings use MyMemory. Lookups require an internet connection; only the
+selected word is sent to the service, not the PDF or surrounding passage.
+Services are available without an API key, subject to their availability and
+free-use limits. MyMemory's [anonymous tier allows 5,000 characters per
+day](https://mymemory.translated.net/doc/usagelimits.php).
 
 ## Deploy to GitHub Pages
 
@@ -37,14 +35,17 @@ deployment source.
 The workflow derives the required base path from the repository name, so both
 project sites (`https://<owner>.github.io/<repository>/`) and user or
 organization sites (`https://<owner>.github.io/`) are supported. The static
-site is written to `out/`; it does not require a translation server.
+site is written to `out/`; dictionary lookups go directly from the browser to
+the dictionary services.
 
 ## PDF import behavior
 
 - Uploaded PDFs are read and text-extracted in the browser. They are not sent
   to the Next.js server.
+- Up to five PDFs, their extracted reading text, and each PDF's current page are
+  saved in this browser using IndexedDB. Delete a PDF from the library to remove
+  it and free storage. Clearing this site's browser data also removes saved PDFs.
 - PDF links are fetched directly by the browser. Some hosts disallow this with
   CORS; when that happens, download the PDF and upload it instead.
 - Files are limited to 40 MB and 500 pages. Image-only/scanned PDFs require OCR,
   which is not included yet.
-- Extracted documents stay in memory for the current session.

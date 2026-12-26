@@ -10,28 +10,39 @@ import {
   LoaderCircle,
   LockKeyhole,
   Sparkles,
+  Trash2,
   Upload,
 } from "lucide-react";
-import type { LanguageCode, ReaderDocument } from "@/types/reader";
+import type { DictionaryLanguage, ReaderDocument } from "@/types/reader";
 
 type LibraryViewProps = {
-  language: LanguageCode;
   documents: ReaderDocument[];
+  dictionaryLanguage: DictionaryLanguage;
+  readingProgress: Record<string, number>;
   isImporting: boolean;
+  isLoadingSavedPdfs: boolean;
   importStatus: string;
-  onLanguageChange: (language: LanguageCode) => void;
+  pdfLimitReached: boolean;
+  maxSavedPdfs: number;
+  onDictionaryLanguageChange: (language: DictionaryLanguage) => void;
   onOpenReader: (documentId: string) => void;
+  onDeletePdf: (documentId: string) => void;
   onUpload: () => void;
   onAddLink: (url: string) => Promise<void>;
 };
 
 export function LibraryView({
-  language,
   documents,
+  dictionaryLanguage,
+  readingProgress,
   isImporting,
+  isLoadingSavedPdfs,
   importStatus,
-  onLanguageChange,
+  pdfLimitReached,
+  maxSavedPdfs,
+  onDictionaryLanguageChange,
   onOpenReader,
+  onDeletePdf,
   onUpload,
   onAddLink,
 }: LibraryViewProps) {
@@ -44,6 +55,16 @@ export function LibraryView({
 
     if (!trimmedLink) {
       setLinkError("Paste a PDF link to continue.");
+      return;
+    }
+    if (isLoadingSavedPdfs) {
+      setLinkError("Saved PDFs are still loading. Try again in a moment.");
+      return;
+    }
+    if (pdfLimitReached) {
+      setLinkError(
+        `Your ${maxSavedPdfs} saved PDF slots are full. Delete a PDF from your library first.`,
+      );
       return;
     }
 
@@ -68,17 +89,22 @@ export function LibraryView({
           <h1>Your library</h1>
         </div>
         <div className="topbar-actions">
-          <label className="language-control">
-            <span className="language-control-label">Translation language</span>
+          <label className="dictionary-language-control">
+            <span>Lookup in</span>
             <select
-              aria-label="Default translation language"
-              value={language}
-              onChange={(event) =>
-                onLanguageChange(event.target.value as LanguageCode)
-              }
+              className="dictionary-language-select"
+              aria-label="Dictionary language"
+              value={dictionaryLanguage}
+              onChange={(event) => {
+                const language = event.target.value;
+                if (language === "en" || language === "hi" || language === "mr") {
+                  onDictionaryLanguageChange(language);
+                }
+              }}
             >
-              <option value="hi">हिन्दी Hindi</option>
-              <option value="mr">मराठी Marathi</option>
+              <option value="en">English</option>
+              <option value="hi">Hindi</option>
+              <option value="mr">Marathi</option>
             </select>
           </label>
           <div className="profile-avatar" aria-label="Reader profile">
@@ -95,13 +121,16 @@ export function LibraryView({
           </span>
           <h2>Make room for a new story.</h2>
           <p>
-            Bring an English PDF. Read at your own pace, with Hindi or Marathi
-            close at hand.
+            Bring an English PDF. Select or double-click a word while reading
+            to see its meaning in your chosen language.
           </p>
-          <div className="welcome-language">
+          <div className="welcome-dictionary">
             <span className="language-dot" />
-            Your translations are set to{" "}
-            <strong>{language === "hi" ? "Hindi" : "Marathi"}</strong>
+            {dictionaryLanguage === "en"
+              ? "English dictionary definitions"
+              : dictionaryLanguage === "hi"
+                ? "Hindi word meanings"
+                : "Marathi word meanings"}
           </div>
         </div>
         <div className="welcome-art" aria-hidden="true">
@@ -125,7 +154,7 @@ export function LibraryView({
           </div>
           <span className="private-note">
             <LockKeyhole size={14} />
-            Your files stay yours
+            PDFs stay in this browser
           </span>
         </div>
 
@@ -133,7 +162,7 @@ export function LibraryView({
           <button
             className="import-card upload-card"
             onClick={onUpload}
-            disabled={isImporting}
+            disabled={isImporting || isLoadingSavedPdfs || pdfLimitReached}
           >
             <span className="import-icon upload-icon">
               {isImporting ? (
@@ -166,7 +195,9 @@ export function LibraryView({
                   inputMode="url"
                   placeholder="https://example.com/book.pdf"
                   value={link}
-                  disabled={isImporting}
+                  disabled={
+                    isImporting || isLoadingSavedPdfs || pdfLimitReached
+                  }
                   onChange={(event) => {
                     setLink(event.target.value);
                     if (linkError) setLinkError("");
@@ -177,7 +208,9 @@ export function LibraryView({
                   className="link-submit"
                   type="submit"
                   aria-label="Add PDF link"
-                  disabled={isImporting}
+                  disabled={
+                    isImporting || isLoadingSavedPdfs || pdfLimitReached
+                  }
                 >
                   {isImporting ? (
                     <LoaderCircle className="spin-icon" size={16} />
@@ -194,6 +227,18 @@ export function LibraryView({
             </span>
           </form>
         </div>
+        {isLoadingSavedPdfs ? (
+          <p className="import-status" role="status" aria-live="polite">
+            <LoaderCircle className="spin-icon" size={15} />
+            Loading PDFs saved in this browser…
+          </p>
+        ) : null}
+        {pdfLimitReached ? (
+          <p className="storage-limit-note">
+            {maxSavedPdfs} PDFs are saved in this browser. Delete one from your
+            library to add another.
+          </p>
+        ) : null}
         {isImporting ? (
           <p className="import-status" role="status" aria-live="polite">
             <LoaderCircle className="spin-icon" size={15} />
@@ -216,6 +261,15 @@ export function LibraryView({
         <div className="document-list">
           {documents.map((document) => {
             const isSample = document.source === "sample";
+            const pageIndex = Math.min(
+              Math.max(0, readingProgress[document.id] ?? 0),
+              Math.max(0, document.pages.length - 1),
+            );
+            const currentPageNumber =
+              document.pages[pageIndex]?.pageNumber ?? 1;
+            const progressPercent = isSample
+              ? 27
+              : (currentPageNumber / document.totalPages) * 100;
             return (
               <article className="continue-card" key={document.id}>
                 <button
@@ -239,22 +293,35 @@ export function LibraryView({
                   <p>{document.subtitle}</p>
                   <div className="reading-progress">
                     <span className="progress-track">
-                      <span style={{ width: isSample ? "27%" : "0%" }} />
+                      <span style={{ width: `${progressPercent}%` }} />
                     </span>
                     <span>
                       {isSample
                         ? "12 of 48 pages"
-                        : `${document.totalPages} pages · Ready to read`}
+                        : `Page ${currentPageNumber} of ${document.totalPages}`}
                     </span>
                   </div>
                 </div>
-                <button
-                  className="continue-button"
-                  onClick={() => onOpenReader(document.id)}
-                >
-                  <span>{isSample ? "Continue reading" : "Open PDF"}</span>
-                  <ArrowRight size={17} />
-                </button>
+                <div className="continue-actions">
+                  {!isSample ? (
+                    <button
+                      className="delete-document-button"
+                      aria-label={`Delete ${document.title} from this browser`}
+                      title="Delete saved PDF"
+                      onClick={() => onDeletePdf(document.id)}
+                    >
+                      <Trash2 size={15} />
+                      <span>Delete</span>
+                    </button>
+                  ) : null}
+                  <button
+                    className="continue-button"
+                    onClick={() => onOpenReader(document.id)}
+                  >
+                    <span>{isSample ? "Continue reading" : "Open PDF"}</span>
+                    <ArrowRight size={17} />
+                  </button>
+                </div>
               </article>
             );
           })}

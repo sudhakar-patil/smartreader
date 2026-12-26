@@ -11,81 +11,138 @@ import {
 import {
   BookMarked,
   BookOpenText,
-  ChevronDown,
   Library,
   Settings2,
   Sparkles,
 } from "lucide-react";
 import { LibraryView } from "@/components/library-view";
 import { ReaderView } from "@/components/reader-view";
-import { TranslationSheet } from "@/components/translation-sheet";
+import { DictionaryCallout } from "@/components/dictionary-callout";
 import { DEMO_DOCUMENT } from "@/lib/demo-content";
-import { translateOnDevice } from "@/lib/translation/browser-provider";
+import { lookupWord } from "@/lib/dictionary-provider";
+import {
+  deleteStoredPdf,
+  listStoredPdfs,
+  MAX_SAVED_PDFS,
+  saveImportedPdf,
+  saveReadingProgress,
+} from "@/lib/reader-storage";
 import {
   importPdfFile,
   importPdfUrl,
   type PdfImportProgress,
 } from "@/lib/pdf-importer";
 import type {
-  LanguageCode,
+  DictionaryRequest,
+  DictionaryLanguage,
   ReaderDocument,
   ReaderNotice,
-  TranslationRequest,
 } from "@/types/reader";
+import type { DictionaryLookup } from "@/types/dictionary";
 
 type ActiveView = "library" | "reader";
-type TranslationState =
-  | { status: "loading"; message: string }
-  | { status: "ready"; text: string }
+type DictionaryState =
+  | { status: "loading" }
+  | { status: "ready"; result: DictionaryLookup }
   | { status: "error"; message: string };
 
-const languageChangeEvent = "smartreader-language-change";
+const dictionaryLanguageEvent = "smartreader-language-change";
 
-function subscribeToLanguage(onChange: () => void) {
+function isDictionaryLanguage(value: string | null): value is DictionaryLanguage {
+  return value === "en" || value === "hi" || value === "mr";
+}
+
+function subscribeToDictionaryLanguage(onChange: () => void) {
   window.addEventListener("storage", onChange);
-  window.addEventListener(languageChangeEvent, onChange);
+  window.addEventListener(dictionaryLanguageEvent, onChange);
   return () => {
     window.removeEventListener("storage", onChange);
-    window.removeEventListener(languageChangeEvent, onChange);
+    window.removeEventListener(dictionaryLanguageEvent, onChange);
   };
 }
 
-function getLanguageSnapshot(): LanguageCode {
-  return window.localStorage.getItem("smartreader-language") === "mr"
-    ? "mr"
-    : "hi";
+function getDictionaryLanguageSnapshot(): DictionaryLanguage {
+  const savedLanguage = window.localStorage.getItem("smartreader-language");
+  return isDictionaryLanguage(savedLanguage) ? savedLanguage : "hi";
 }
 
-function getServerLanguageSnapshot(): LanguageCode {
+function getServerDictionaryLanguageSnapshot(): DictionaryLanguage {
   return "hi";
 }
 
 export function SmartReaderApp() {
   const [activeView, setActiveView] = useState<ActiveView>("library");
-  const language = useSyncExternalStore(
-    subscribeToLanguage,
-    getLanguageSnapshot,
-    getServerLanguageSnapshot,
+  const dictionaryLanguage = useSyncExternalStore(
+    subscribeToDictionaryLanguage,
+    getDictionaryLanguageSnapshot,
+    getServerDictionaryLanguageSnapshot,
   );
-  const [translationRequest, setTranslationRequest] =
-    useState<TranslationRequest | null>(null);
-  const [translationState, setTranslationState] =
-    useState<TranslationState | null>(null);
+  const [dictionaryRequest, setDictionaryRequest] =
+    useState<DictionaryRequest | null>(null);
+  const [dictionaryState, setDictionaryState] =
+    useState<DictionaryState | null>(null);
   const [notice, setNotice] = useState<ReaderNotice | null>(null);
   const [documents, setDocuments] = useState<ReaderDocument[]>([DEMO_DOCUMENT]);
+  const [readingProgress, setReadingProgress] = useState<
+    Record<string, number>
+  >({});
   const [activeDocumentId, setActiveDocumentId] = useState(DEMO_DOCUMENT.id);
   const [isImporting, setIsImporting] = useState(false);
+  const [isLoadingSavedPdfs, setIsLoadingSavedPdfs] = useState(true);
+  const [isImmersive, setIsImmersive] = useState(false);
   const [importStatus, setImportStatus] = useState("Preparing your PDF…");
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const translationControllerRef = useRef<AbortController | null>(null);
+  const dictionaryControllerRef = useRef<AbortController | null>(null);
   const activeDocument =
     documents.find((document) => document.id === activeDocumentId) ??
     DEMO_DOCUMENT;
+  const savedPdfCount = documents.filter(
+    (document) => document.source === "pdf",
+  ).length;
 
-  function setLanguage(nextLanguage: LanguageCode) {
-    window.localStorage.setItem("smartreader-language", nextLanguage);
-    window.dispatchEvent(new Event(languageChangeEvent));
+  function handleDictionaryLanguageChange(language: DictionaryLanguage) {
+    window.localStorage.setItem("smartreader-language", language);
+    window.dispatchEvent(new Event(dictionaryLanguageEvent));
   }
+
+  useEffect(() => {
+    let cancelled = false;
+    void listStoredPdfs()
+      .then((storedPdfs) => {
+        if (cancelled) return;
+        setDocuments([
+          DEMO_DOCUMENT,
+          ...storedPdfs.map((storedPdf) => storedPdf.document),
+        ]);
+        setReadingProgress(
+          Object.fromEntries(
+            storedPdfs.map(({ document, pageIndex }) => [
+              document.id,
+              Math.min(
+                Math.max(0, pageIndex),
+                Math.max(0, document.pages.length - 1),
+              ),
+            ]),
+          ),
+        );
+      })
+      .catch((error: unknown) => {
+        if (cancelled) return;
+        setNotice({
+          message:
+            error instanceof Error
+              ? error.message
+              : "Could not load PDFs saved in this browser.",
+          kind: "info",
+        });
+      })
+      .finally(() => {
+        if (!cancelled) setIsLoadingSavedPdfs(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     if (!notice) return;
@@ -93,11 +150,12 @@ export function SmartReaderApp() {
     return () => window.clearTimeout(timeout);
   }, [notice]);
 
-  const closeTranslation = useCallback(() => {
-    translationControllerRef.current?.abort();
-    translationControllerRef.current = null;
-    setTranslationRequest(null);
-    setTranslationState(null);
+  const closeDictionary = useCallback(() => {
+    dictionaryControllerRef.current?.abort();
+    dictionaryControllerRef.current = null;
+    setDictionaryRequest(null);
+    setDictionaryState(null);
+    window.getSelection()?.removeAllRanges();
   }, []);
 
   function showNotice(message: string, kind: ReaderNotice["kind"] = "info") {
@@ -115,17 +173,27 @@ export function SmartReaderApp() {
       document,
       ...current.filter((item) => item.id !== document.id),
     ]);
+    setReadingProgress((current) => ({ ...current, [document.id]: 0 }));
     setActiveDocumentId(document.id);
+    setIsImmersive(false);
     setActiveView("reader");
   }
 
   async function handleFile(file: File) {
+    if (savedPdfCount >= MAX_SAVED_PDFS) {
+      showNotice(
+        `Your ${MAX_SAVED_PDFS} saved PDF slots are full. Delete a PDF from your library first.`,
+      );
+      return;
+    }
+
     setIsImporting(true);
     try {
-      const document = await importPdfFile(file, (progress) =>
+      const importedPdf = await importPdfFile(file, (progress) =>
         setImportStatus(formatImportProgress(progress)),
       );
-      addImportedDocument(document);
+      await saveImportedPdf(importedPdf.document, importedPdf.file);
+      addImportedDocument(importedPdf.document);
     } catch (error) {
       showNotice(
         error instanceof Error
@@ -144,6 +212,12 @@ export function SmartReaderApp() {
   }
 
   async function handleAddLink(url: string) {
+    if (savedPdfCount >= MAX_SAVED_PDFS) {
+      throw new Error(
+        `Your ${MAX_SAVED_PDFS} saved PDF slots are full. Delete a PDF from your library first.`,
+      );
+    }
+
     try {
       const parsedUrl = new URL(url);
       if (
@@ -155,55 +229,95 @@ export function SmartReaderApp() {
       }
 
       setIsImporting(true);
-      const document = await importPdfUrl(url, (progress) =>
+      const importedPdf = await importPdfUrl(url, (progress) =>
         setImportStatus(formatImportProgress(progress)),
       );
-      addImportedDocument(document);
+      await saveImportedPdf(importedPdf.document, importedPdf.file);
+      addImportedDocument(importedPdf.document);
     } finally {
       setIsImporting(false);
     }
   }
 
-  async function handleTranslate(request: TranslationRequest) {
-    translationControllerRef.current?.abort();
-    const controller = new AbortController();
-    translationControllerRef.current = controller;
-    setTranslationRequest(request);
-    setTranslationState({
-      status: "loading",
-      message: "Preparing on-device translation…",
-    });
+  async function handleDeletePdf(documentId: string) {
+    const document = documents.find((item) => item.id === documentId);
+    if (!document || document.source !== "pdf") {
+      showNotice("This PDF is no longer in your library.");
+      return;
+    }
 
     try {
-      const translatedText = await translateOnDevice(
-        request.context,
-        language,
-        controller.signal,
-        (message) => {
-          if (!controller.signal.aborted) {
-            setTranslationState({ status: "loading", message });
-          }
-        },
+      await deleteStoredPdf(documentId);
+      setDocuments((current) =>
+        current.filter((item) => item.id !== documentId),
       );
-      setTranslationState({ status: "ready", text: translatedText });
+      setReadingProgress((current) => {
+        const next = { ...current };
+        delete next[documentId];
+        return next;
+      });
+      if (activeDocumentId === documentId) {
+        setActiveDocumentId(DEMO_DOCUMENT.id);
+      }
+      showNotice(`Deleted “${document.title}” from this browser.`, "success");
+    } catch (error) {
+      showNotice(
+        error instanceof Error
+          ? error.message
+          : "Could not delete this PDF from browser storage.",
+      );
+    }
+  }
+
+  function handleProgressChange(documentId: string, pageIndex: number) {
+    setReadingProgress((current) => ({ ...current, [documentId]: pageIndex }));
+    void saveReadingProgress(documentId, pageIndex).catch((error: unknown) => {
+      showNotice(
+        error instanceof Error
+          ? error.message
+          : "Could not save your reading progress.",
+      );
+    });
+  }
+
+  function returnToLibrary() {
+    setIsImmersive(false);
+    setActiveView("library");
+  }
+
+  async function handleLookupWord(request: DictionaryRequest) {
+    dictionaryControllerRef.current?.abort();
+    const controller = new AbortController();
+    dictionaryControllerRef.current = controller;
+    setDictionaryRequest(request);
+    setDictionaryState({ status: "loading" });
+
+    try {
+      const result = await lookupWord(
+        request.word,
+        request.language,
+        controller.signal,
+      );
+      if (controller.signal.aborted) return;
+      setDictionaryState({ status: "ready", result });
     } catch (error) {
       if (controller.signal.aborted) return;
-      setTranslationState({
+      setDictionaryState({
         status: "error",
         message:
           error instanceof Error
             ? error.message
-            : "Translation failed unexpectedly. Please try again.",
+            : "Word lookup failed unexpectedly. Please try again.",
       });
     }
   }
 
   return (
-    <div className="app-frame">
+    <div className={`app-frame${isImmersive ? " is-mobile-immersive" : ""}`}>
       <aside className="app-sidebar">
         <button
           className="brand-lockup"
-          onClick={() => setActiveView("library")}
+          onClick={returnToLibrary}
           aria-label="SmartReader home"
         >
           <span className="brand-icon">
@@ -217,7 +331,7 @@ export function SmartReaderApp() {
         <nav className="main-navigation" aria-label="Main navigation">
           <button
             className={`nav-item${activeView === "library" ? " active" : ""}`}
-            onClick={() => setActiveView("library")}
+            onClick={returnToLibrary}
           >
             <Library size={18} />
             <span>My library</span>
@@ -234,27 +348,14 @@ export function SmartReaderApp() {
 
         <div className="sidebar-spacer" />
 
-        <div className="sidebar-language-card">
-          <div className="sidebar-language-top">
+        <div className="sidebar-dictionary-card">
+          <div className="sidebar-dictionary-top">
             <span className="language-icon">
               <Sparkles size={15} />
             </span>
-            <span>YOUR LANGUAGE</span>
-            <ChevronDown size={14} />
+            <span>WORD DICTIONARY</span>
           </div>
-          <label className="sidebar-language-select">
-            <span className="sr-only">Default translation language</span>
-            <select
-              value={language}
-              onChange={(event) =>
-                setLanguage(event.target.value as LanguageCode)
-              }
-            >
-              <option value="hi">हिन्दी · Hindi</option>
-              <option value="mr">मराठी · Marathi</option>
-            </select>
-          </label>
-          <p>We’ll keep translations in your preferred language.</p>
+          <p>Look up selected English words in English, Hindi, or Marathi.</p>
         </div>
 
         <button
@@ -278,7 +379,7 @@ export function SmartReaderApp() {
         <div className="mobile-brandbar">
           <button
             className="brand-lockup"
-            onClick={() => setActiveView("library")}
+            onClick={returnToLibrary}
             aria-label="SmartReader home"
           >
             <span className="brand-icon">
@@ -287,26 +388,25 @@ export function SmartReaderApp() {
             <span className="brand-name">SmartReader</span>
             <span className="brand-period">.</span>
           </button>
-          <button
-            className="mobile-language"
-            aria-label="Change translation language"
-            onClick={() => setLanguage(language === "hi" ? "mr" : "hi")}
-          >
-            {language === "hi" ? "हि" : "म"}
-          </button>
         </div>
 
         {activeView === "library" ? (
           <LibraryView
-            language={language}
             documents={documents}
+            dictionaryLanguage={dictionaryLanguage}
             isImporting={isImporting}
+            isLoadingSavedPdfs={isLoadingSavedPdfs}
             importStatus={importStatus}
-            onLanguageChange={setLanguage}
+            pdfLimitReached={savedPdfCount >= MAX_SAVED_PDFS}
+            maxSavedPdfs={MAX_SAVED_PDFS}
+            readingProgress={readingProgress}
+            onDictionaryLanguageChange={handleDictionaryLanguageChange}
             onOpenReader={(documentId) => {
               setActiveDocumentId(documentId);
+              setIsImmersive(false);
               setActiveView("reader");
             }}
+            onDeletePdf={handleDeletePdf}
             onUpload={() => fileInputRef.current?.click()}
             onAddLink={handleAddLink}
           />
@@ -314,10 +414,14 @@ export function SmartReaderApp() {
           <ReaderView
             key={activeDocument.id}
             document={activeDocument}
-            language={language}
-            onLanguageChange={setLanguage}
-            onBack={() => setActiveView("library")}
-            onTranslate={handleTranslate}
+            dictionaryLanguage={dictionaryLanguage}
+            initialPageIndex={readingProgress[activeDocument.id] ?? 0}
+            isImmersive={isImmersive}
+            onBack={returnToLibrary}
+            onDictionaryLanguageChange={handleDictionaryLanguageChange}
+            onProgressChange={handleProgressChange}
+            onToggleImmersive={setIsImmersive}
+            onLookupWord={handleLookupWord}
             onNotice={(message) => showNotice(message, "success")}
           />
         )}
@@ -326,14 +430,17 @@ export function SmartReaderApp() {
       <nav className="mobile-navigation" aria-label="Mobile navigation">
         <button
           className={activeView === "library" ? "active" : ""}
-          onClick={() => setActiveView("library")}
+          onClick={returnToLibrary}
         >
           <Library size={19} />
           <span>Library</span>
         </button>
         <button
           className={activeView === "reader" ? "active" : ""}
-          onClick={() => setActiveView("reader")}
+          onClick={() => {
+            setIsImmersive(false);
+            setActiveView("reader");
+          }}
         >
           <BookMarked size={19} />
           <span>Reader</span>
@@ -348,32 +455,22 @@ export function SmartReaderApp() {
         onChange={handleFileChange}
       />
 
-      {translationRequest ? (
-        <TranslationSheet
-          language={language}
-          context={translationRequest.context}
-          selectedText={translationRequest.selectedText}
-          status={translationState?.status ?? "loading"}
-          loadingMessage={
-            translationState?.status === "loading"
-              ? translationState.message
+      {dictionaryRequest ? (
+        <DictionaryCallout
+          key={`${dictionaryRequest.language}:${dictionaryRequest.word}`}
+          request={dictionaryRequest}
+          status={dictionaryState?.status ?? "loading"}
+          result={
+            dictionaryState?.status === "ready"
+              ? dictionaryState.result
               : undefined
-          }
-          translation={
-            translationState?.status === "ready" ? translationState.text : ""
           }
           error={
-            translationState?.status === "error"
-              ? translationState.message
+            dictionaryState?.status === "error"
+              ? dictionaryState.message
               : undefined
           }
-          onClose={closeTranslation}
-          onNotice={(message) => showNotice(message, "success")}
-          onRetry={
-            translationRequest
-              ? () => void handleTranslate(translationRequest)
-              : undefined
-          }
+          onClose={closeDictionary}
         />
       ) : null}
 
