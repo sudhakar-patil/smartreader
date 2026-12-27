@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { motion, useReducedMotion } from "motion/react";
 import type { DictionaryLookup } from "@/types/dictionary";
 import type { DictionaryRequest } from "@/types/reader";
 
@@ -21,7 +22,7 @@ export function DictionaryCallout({
 }: DictionaryCalloutProps) {
   const calloutRef = useRef<HTMLDivElement>(null);
   const [position, setPosition] = useState({ top: 0, left: 0 });
-  const [isFading, setIsFading] = useState(false);
+  const prefersReducedMotion = useReducedMotion();
   let meaning: string | null = null;
   if (status === "error") {
     meaning = error || "Lookup failed.";
@@ -58,17 +59,6 @@ export function DictionaryCallout({
   }, [meaning, request.anchor]);
 
   useEffect(() => {
-    if (!meaning) return;
-
-    const fadeTimer = window.setTimeout(() => setIsFading(true), 4500);
-    const closeTimer = window.setTimeout(onClose, 5000);
-    return () => {
-      window.clearTimeout(fadeTimer);
-      window.clearTimeout(closeTimer);
-    };
-  }, [meaning, onClose]);
-
-  useEffect(() => {
     function handlePointerDown(event: PointerEvent) {
       if (
         event.target instanceof Node &&
@@ -97,14 +87,31 @@ export function DictionaryCallout({
   if (!meaning || status === "loading") return null;
 
   return (
-    <div
+    <motion.div
       ref={calloutRef}
-      className={`dictionary-callout${isFading ? " is-fading" : ""}`}
+      className={`dictionary-callout${status === "error" ? " is-error" : ""}`}
       style={{ top: position.top, left: position.left }}
       role={status === "error" ? "alert" : "status"}
       aria-live="polite"
+      initial={
+        prefersReducedMotion
+          ? { opacity: 0 }
+          : { opacity: 0, y: 8, scale: 0.96 }
+      }
+      animate={{ opacity: 1, y: 0, scale: 1 }}
+      exit={
+        prefersReducedMotion
+          ? { opacity: 0 }
+          : { opacity: 0, y: -6, scale: 0.98 }
+      }
+      transition={
+        prefersReducedMotion
+          ? { duration: 0.12 }
+          : { type: "spring", stiffness: 420, damping: 32 }
+      }
     >
       <span
+        className="dictionary-callout-meaning"
         lang={
           request.language === "en"
             ? "en"
@@ -115,6 +122,6 @@ export function DictionaryCallout({
       >
         {meaning}
       </span>
-    </div>
+    </motion.div>
   );
 }

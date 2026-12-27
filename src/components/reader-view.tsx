@@ -1,6 +1,14 @@
 "use client";
 
-import { useEffect, useRef, useState, type MouseEvent } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type CSSProperties,
+  type MouseEvent,
+  type TouchEvent,
+} from "react";
 import {
   ArrowLeft,
   BookOpen,
@@ -10,17 +18,50 @@ import {
   Maximize,
   Minus,
   Minimize,
-  Moon,
+  Palette,
   Plus,
-  Sun,
   Type,
 } from "lucide-react";
+import { motion, useReducedMotion } from "motion/react";
 import { normalizeSelectedWord } from "@/lib/dictionary-provider";
 import type {
   DictionaryLanguage,
   DictionaryRequest,
   ReaderDocument,
 } from "@/types/reader";
+
+const readerThemes = [
+  { id: "paper", label: "Warm paper", color: "#f6efe2" },
+  { id: "sage", label: "Soft sage", color: "#edf1e8" },
+  { id: "sepia", label: "Sepia", color: "#f0e2c9" },
+  { id: "night", label: "Night", color: "#222a25" },
+] as const;
+
+type ReaderTheme = (typeof readerThemes)[number]["id"];
+const readerThemeStorageKey = "smartreader-reader-theme";
+const readerThemeChangeEvent = "smartreader-reader-theme-change";
+
+function isReaderTheme(value: string | null): value is ReaderTheme {
+  return readerThemes.some((theme) => theme.id === value);
+}
+
+function subscribeToReaderTheme(onChange: () => void) {
+  window.addEventListener(readerThemeChangeEvent, onChange);
+  window.addEventListener("storage", onChange);
+  return () => {
+    window.removeEventListener(readerThemeChangeEvent, onChange);
+    window.removeEventListener("storage", onChange);
+  };
+}
+
+function getReaderThemeSnapshot(): ReaderTheme {
+  const savedTheme = window.localStorage.getItem(readerThemeStorageKey);
+  return isReaderTheme(savedTheme) ? savedTheme : "paper";
+}
+
+function getServerReaderThemeSnapshot(): ReaderTheme {
+  return "paper";
+}
 
 type ReaderViewProps = {
   document: ReaderDocument;
@@ -55,14 +96,42 @@ export function ReaderView({
     ),
   );
   const [showSettings, setShowSettings] = useState(false);
-  const [isNightMode, setIsNightMode] = useState(false);
+  const readerTheme = useSyncExternalStore(
+    subscribeToReaderTheme,
+    getReaderThemeSnapshot,
+    getServerReaderThemeSnapshot,
+  );
+  const prefersReducedMotion = useReducedMotion();
+  const [pageTurnDirection, setPageTurnDirection] = useState<
+    "next" | "previous" | null
+  >(null);
   const pendingLookupTimerRef = useRef<number | null>(null);
+  const pageTurnTimerRef = useRef<number | null>(null);
+  const touchStartRef = useRef<{
+    x: number;
+    y: number;
+    selection: string;
+  } | null>(null);
   const currentPage = document.pages[pageIndex];
+
+  useEffect(() => {
+    window.document.documentElement.dataset.readerTheme = readerTheme;
+    return () => {
+      if (
+        window.document.documentElement.dataset.readerTheme === readerTheme
+      ) {
+        delete window.document.documentElement.dataset.readerTheme;
+      }
+    };
+  }, [readerTheme]);
 
   useEffect(
     () => () => {
       if (pendingLookupTimerRef.current !== null) {
         window.clearTimeout(pendingLookupTimerRef.current);
+      }
+      if (pageTurnTimerRef.current !== null) {
+        window.clearTimeout(pageTurnTimerRef.current);
       }
     },
     [],
@@ -71,10 +140,14 @@ export function ReaderView({
   if (!currentPage) {
     return (
       <main className="reader-page">
-        <button className="back-button" onClick={onBack}>
+        <motion.button
+          className="back-button"
+          onClick={onBack}
+          whileTap={prefersReducedMotion ? undefined : { scale: 0.96 }}
+        >
           <ArrowLeft size={18} />
           <span>Library</span>
-        </button>
+        </motion.button>
         <p className="reader-empty-state">
           This PDF page does not contain readable text.
         </p>
@@ -121,9 +194,50 @@ export function ReaderView({
     }
   }
 
-  function handleTouchEnd() {
+  function captureSelectionAfterTouch() {
     clearPendingLookup();
     window.setTimeout(captureSelection, 0);
+  }
+
+  function handleCopyTouchStart(event: TouchEvent<HTMLDivElement>) {
+    if (event.touches.length !== 1) {
+      touchStartRef.current = null;
+      return;
+    }
+
+    const touch = event.touches[0];
+    touchStartRef.current = {
+      x: touch.clientX,
+      y: touch.clientY,
+      selection: window.getSelection()?.toString() ?? "",
+    };
+  }
+
+  function handleCopyTouchEnd(event: TouchEvent<HTMLDivElement>) {
+    const start = touchStartRef.current;
+    touchStartRef.current = null;
+    if (!start || event.changedTouches.length !== 1) {
+      captureSelectionAfterTouch();
+      return;
+    }
+
+    const touch = event.changedTouches[0];
+    const deltaX = touch.clientX - start.x;
+    const deltaY = touch.clientY - start.y;
+    const selectionChanged =
+      (window.getSelection()?.toString() ?? "") !== start.selection;
+    if (
+      !selectionChanged &&
+      Math.abs(deltaX) >= 55 &&
+      Math.abs(deltaX) > Math.abs(deltaY) * 1.25
+    ) {
+      event.preventDefault();
+      clearPendingLookup();
+      changePage(pageIndex + (deltaX < 0 ? 1 : -1));
+      return;
+    }
+
+    captureSelectionAfterTouch();
   }
 
   function handleMouseUp(event: MouseEvent<HTMLDivElement>) {
@@ -145,21 +259,62 @@ export function ReaderView({
       Math.max(0, nextPageIndex),
       Math.max(0, document.pages.length - 1),
     );
+    if (nextIndex === pageIndex) return;
+
+    if (pageTurnTimerRef.current !== null) {
+      window.clearTimeout(pageTurnTimerRef.current);
+    }
+    setPageTurnDirection(nextIndex > pageIndex ? "next" : "previous");
+    pageTurnTimerRef.current = window.setTimeout(() => {
+      setPageTurnDirection(null);
+      pageTurnTimerRef.current = null;
+    }, 360);
     setPageIndex(nextIndex);
     if (document.source === "pdf") {
       onProgressChange(document.id, nextIndex);
     }
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  function cycleReaderTheme() {
+    const currentThemeIndex = readerThemes.findIndex(
+      (theme) => theme.id === readerTheme,
+    );
+    selectReaderTheme(
+      readerThemes[(currentThemeIndex + 1) % readerThemes.length].id,
+    );
+  }
+
+  function selectReaderTheme(theme: ReaderTheme) {
+    window.localStorage.setItem(readerThemeStorageKey, theme);
+    window.dispatchEvent(new Event(readerThemeChangeEvent));
+  }
+
+  function handlePaperCornerClick(event: MouseEvent<HTMLElement>) {
+    if (event.target instanceof Element && event.target.closest("button")) return;
+    const bounds = event.currentTarget.getBoundingClientRect();
+    const x = event.clientX - bounds.left;
+    const y = event.clientY - bounds.top;
+    const nearHorizontalEdge =
+      x <= 36 || bounds.width - x <= 36;
+    const nearVerticalEdge = y <= 36 || bounds.height - y <= 36;
+    if (nearHorizontalEdge && nearVerticalEdge) cycleReaderTheme();
   }
 
   return (
     <main
-      className={`reader-page${isNightMode ? " is-night" : ""}${isImmersive ? " is-immersive" : ""}`}
+      className={`reader-page${isImmersive ? " is-immersive" : ""}`}
+      data-theme={readerTheme}
     >
       <header className="reader-topbar">
-        <button className="back-button" onClick={onBack}>
+        <motion.button
+          className="back-button"
+          onClick={onBack}
+          whileTap={prefersReducedMotion ? undefined : { scale: 0.96 }}
+        >
           <ArrowLeft size={18} />
           <span>Library</span>
-        </button>
+        </motion.button>
         <div className="reader-book-heading">
           <span className="reader-book-title">{document.title}</span>
           <span className="reader-chapter">
@@ -169,15 +324,15 @@ export function ReaderView({
           </span>
         </div>
         <div className="reader-tools">
-          <button
-            className={`reader-tool-button mobile-reader-tool${isNightMode ? " is-active" : ""}`}
-            aria-label={isNightMode ? "Turn off night mode" : "Turn on night mode"}
-            aria-pressed={isNightMode}
-            onClick={() => setIsNightMode((current) => !current)}
+          <motion.button
+            className="reader-tool-button mobile-reader-tool"
+            aria-label={`Change reading theme. Current theme: ${readerThemes.find((theme) => theme.id === readerTheme)?.label}`}
+            onClick={cycleReaderTheme}
+            whileTap={prefersReducedMotion ? undefined : { scale: 0.92 }}
           >
-            {isNightMode ? <Sun size={17} /> : <Moon size={17} />}
-          </button>
-          <button
+            <Palette size={17} />
+          </motion.button>
+          <motion.button
             className="reader-tool-button mobile-reader-tool"
             aria-label={
               isImmersive
@@ -186,38 +341,59 @@ export function ReaderView({
             }
             aria-pressed={isImmersive}
             onClick={() => onToggleImmersive(!isImmersive)}
+            whileTap={prefersReducedMotion ? undefined : { scale: 0.92 }}
           >
             {isImmersive ? <Minimize size={17} /> : <Maximize size={17} />}
-          </button>
-          <button
+          </motion.button>
+          <motion.button
             className={`reader-tool-button${showSettings ? " is-active" : ""}`}
             aria-label="Reading settings"
             aria-expanded={showSettings}
             onClick={() => setShowSettings((current) => !current)}
+            whileTap={prefersReducedMotion ? undefined : { scale: 0.92 }}
           >
             <Type size={18} />
-          </button>
+          </motion.button>
         </div>
       </header>
 
       {showSettings ? (
         <div className="reading-settings" role="group" aria-label="Reading settings">
           <span>Text size</span>
-          <button
+          <motion.button
             aria-label="Decrease text size"
             disabled={fontSize <= 17}
             onClick={() => setFontSize((size) => Math.max(17, size - 1))}
+            whileTap={prefersReducedMotion ? undefined : { scale: 0.92 }}
           >
             <Minus size={15} />
-          </button>
+          </motion.button>
           <span className="font-size-value">{fontSize}px</span>
-          <button
+          <motion.button
             aria-label="Increase text size"
             disabled={fontSize >= 24}
             onClick={() => setFontSize((size) => Math.min(24, size + 1))}
+            whileTap={prefersReducedMotion ? undefined : { scale: 0.92 }}
           >
             <Plus size={15} />
-          </button>
+          </motion.button>
+          <span className="settings-divider" />
+          <div className="theme-picker" role="group" aria-label="Reading theme">
+            <span>Page</span>
+            {readerThemes.map((theme) => (
+              <motion.button
+                aria-label={theme.label}
+                aria-pressed={readerTheme === theme.id}
+                className={`theme-swatch${readerTheme === theme.id ? " is-selected" : ""}`}
+                key={theme.id}
+                onClick={() => selectReaderTheme(theme.id)}
+                style={{ "--swatch-color": theme.color } as CSSProperties}
+                title={theme.label}
+                type="button"
+                whileTap={prefersReducedMotion ? undefined : { scale: 0.9 }}
+              />
+            ))}
+          </div>
           <span className="settings-divider" />
           <label className="settings-language-control">
             <span>Meaning</span>
@@ -253,7 +429,40 @@ export function ReaderView({
           <span>Select or double-click one English word to see its meaning.</span>
         </aside>
 
-        <article className="reading-paper">
+        <motion.article
+          className="reading-paper"
+          key={currentPage.pageNumber}
+          initial={
+            pageTurnDirection && !prefersReducedMotion
+              ? {
+                  opacity: 0,
+                  x: pageTurnDirection === "next" ? 34 : -34,
+                  rotateY: pageTurnDirection === "next" ? -2 : 2,
+                }
+              : { opacity: 0 }
+          }
+          animate={{ opacity: 1, x: 0, rotateY: 0 }}
+          transition={
+            prefersReducedMotion
+              ? { duration: 0.12 }
+              : { type: "spring", stiffness: 380, damping: 34, mass: 0.8 }
+          }
+          style={{
+            transformOrigin:
+              pageTurnDirection === "previous" ? "right center" : "left center",
+          }}
+          onClick={handlePaperCornerClick}
+        >
+          <motion.button
+            className="paper-theme-corner"
+            aria-label={`Change page theme. Current theme: ${readerThemes.find((theme) => theme.id === readerTheme)?.label}`}
+            onClick={cycleReaderTheme}
+            whileTap={prefersReducedMotion ? undefined : { scale: 0.9 }}
+            title="Change page theme"
+            type="button"
+          >
+            <Palette size={14} />
+          </motion.button>
           <div className="paper-meta">
             <span>{document.source === "sample" ? "SAMPLE READING" : "REFLOWED PDF"}</span>
             <span>{currentPage.pageNumber}</span>
@@ -273,7 +482,8 @@ export function ReaderView({
             style={{ fontSize: `${fontSize}px` }}
             onMouseUp={handleMouseUp}
             onDoubleClick={handleDoubleClick}
-            onTouchEnd={handleTouchEnd}
+            onTouchStart={handleCopyTouchStart}
+            onTouchEnd={handleCopyTouchEnd}
           >
             {currentPage.paragraphs.map((paragraph) => (
               <p
@@ -290,7 +500,7 @@ export function ReaderView({
             <span>{document.source === "sample" ? "A SMARTREADER SAMPLE" : "END OF PAGE"}</span>
             <span>—</span>
           </div>
-        </article>
+        </motion.article>
       </div>
 
       <footer className="reader-progress-footer">
@@ -301,7 +511,24 @@ export function ReaderView({
               : `PDF page ${currentPage.pageNumber}`}
           </span>
           <span>
-            {currentPage.pageNumber} / {document.totalPages}
+            <motion.span
+              className="page-number"
+              key={currentPage.pageNumber}
+              initial={
+                prefersReducedMotion
+                  ? { opacity: 0 }
+                  : { opacity: 0, y: 7 }
+              }
+              animate={{ opacity: 1, y: 0 }}
+              transition={
+                prefersReducedMotion
+                  ? { duration: 0.12 }
+                  : { type: "spring", stiffness: 420, damping: 32 }
+              }
+            >
+              {currentPage.pageNumber}
+            </motion.span>{" "}
+            / {document.totalPages}
           </span>
         </div>
         <div className="reader-progress-track">
@@ -312,20 +539,22 @@ export function ReaderView({
           />
         </div>
         <div className="page-controls" aria-label="PDF page controls">
-          <button
+          <motion.button
             aria-label="Previous page"
             disabled={pageIndex === 0}
             onClick={() => changePage(pageIndex - 1)}
+            whileTap={prefersReducedMotion ? undefined : { scale: 0.9 }}
           >
             <ChevronLeft size={16} />
-          </button>
-          <button
+          </motion.button>
+          <motion.button
             aria-label="Next page"
             disabled={pageIndex >= document.pages.length - 1}
             onClick={() => changePage(pageIndex + 1)}
+            whileTap={prefersReducedMotion ? undefined : { scale: 0.9 }}
           >
             <ChevronRight size={16} />
-          </button>
+          </motion.button>
         </div>
         {document.source === "sample" ? (
           <button

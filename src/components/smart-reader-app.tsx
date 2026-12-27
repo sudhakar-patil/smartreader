@@ -15,6 +15,7 @@ import {
   Settings2,
   Sparkles,
 } from "lucide-react";
+import { AnimatePresence } from "motion/react";
 import { LibraryView } from "@/components/library-view";
 import { ReaderView } from "@/components/reader-view";
 import { DictionaryCallout } from "@/components/dictionary-callout";
@@ -313,7 +314,9 @@ export function SmartReaderApp() {
   }
 
   return (
-    <div className={`app-frame${isImmersive ? " is-mobile-immersive" : ""}`}>
+    <div
+      className={`app-frame${isImmersive ? " is-mobile-immersive" : ""}${activeView === "reader" ? " is-mobile-reading" : ""}`}
+    >
       <aside className="app-sidebar">
         <button
           className="brand-lockup"
@@ -455,24 +458,26 @@ export function SmartReaderApp() {
         onChange={handleFileChange}
       />
 
-      {dictionaryRequest ? (
-        <DictionaryCallout
-          key={`${dictionaryRequest.language}:${dictionaryRequest.word}`}
-          request={dictionaryRequest}
-          status={dictionaryState?.status ?? "loading"}
-          result={
-            dictionaryState?.status === "ready"
-              ? dictionaryState.result
-              : undefined
-          }
-          error={
-            dictionaryState?.status === "error"
-              ? dictionaryState.message
-              : undefined
-          }
-          onClose={closeDictionary}
-        />
-      ) : null}
+      <AnimatePresence initial={false} mode="wait">
+        {dictionaryRequest ? (
+          <DictionaryCallout
+            key={`${dictionaryRequest.language}:${dictionaryRequest.word}`}
+            request={dictionaryRequest}
+            status={dictionaryState?.status ?? "loading"}
+            result={
+              dictionaryState?.status === "ready"
+                ? dictionaryState.result
+                : undefined
+            }
+            error={
+              dictionaryState?.status === "error"
+                ? dictionaryState.message
+                : undefined
+            }
+            onClose={closeDictionary}
+          />
+        ) : null}
+      </AnimatePresence>
 
       {notice ? (
         <div
