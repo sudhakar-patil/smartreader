@@ -1023,6 +1023,20 @@ button:disabled {
   --reader-accent: #9a6c35;
 }
 
+.reader-page[data-theme="lavender"] {
+  --reader-background: #ded7e9;
+  --reader-paper: #f7f3fc;
+  --reader-ink: #37323f;
+  --reader-heading: #2d2836;
+  --reader-muted: #7b7386;
+  --reader-border: #cfc6dd;
+  --reader-toolbar: rgb(239 234 247 / 97%);
+  --reader-footer: rgb(239 234 247 / 97%);
+  --reader-control: #faf7fe;
+  --reader-control-ink: #4f4560;
+  --reader-accent: #6d5a8e;
+}
+
 .reader-page[data-theme="night"] {
   --reader-background: #111a17;
   --reader-paper: #202b27;
@@ -1279,6 +1293,15 @@ button:disabled {
   --reader-accent: #9a6c35;
 }
 
+.reading-paper[data-page-theme="lavender"] {
+  --reader-paper: #f3eefb;
+  --reader-ink: #37323f;
+  --reader-heading: #2d2836;
+  --reader-muted: #7b7386;
+  --reader-border: #d9d0e6;
+  --reader-accent: #6d5a8e;
+}
+
 .reading-paper[data-page-theme="night"] {
   --reader-paper: #202b27;
   --reader-ink: #e0e3d8;
@@ -1286,6 +1309,18 @@ button:disabled {
   --reader-muted: #a3ada2;
   --reader-border: #39463f;
   --reader-accent: #c2a36a;
+}
+
+.reading-paper[data-font="literata"] {
+  --reader-font: var(--font-literata), Georgia, serif;
+}
+
+.reading-paper[data-font="lora"] {
+  --reader-font: var(--font-lora), Georgia, serif;
+}
+
+.reading-paper[data-font="merriweather"] {
+  --reader-font: var(--font-merriweather), Georgia, serif;
 }
 
 .reading-paper::before {
@@ -1399,7 +1434,7 @@ button:disabled {
 .reading-paper h1 {
   margin: 44px 0 11px;
   color: #364137;
-  font-family: Georgia, "Times New Roman", serif;
+  font-family: var(--reader-font, Georgia, "Times New Roman", serif);
   font-size: clamp(32px, 3.5vw, 43px);
   font-weight: 400;
   letter-spacing: -0.9px;
@@ -1411,7 +1446,7 @@ button:disabled {
   padding-left: 13px;
   border-left: 2px solid var(--reader-accent);
   color: #9a9f96;
-  font-family: Georgia, "Times New Roman", serif;
+  font-family: var(--reader-font, Georgia, "Times New Roman", serif);
   font-size: 13px;
   font-style: italic;
   line-height: 1.7;
@@ -1420,7 +1455,7 @@ button:disabled {
 .reader-copy {
   margin-top: 48px;
   color: #424b43;
-  font-family: Georgia, "Times New Roman", serif;
+  font-family: var(--reader-font, Georgia, "Times New Roman", serif);
   line-height: 1.95;
   touch-action: pan-y;
   user-select: text;
@@ -1667,6 +1702,14 @@ button:disabled {
   --meaning-border: #cda96b;
   --meaning-label: #edcf91;
   --meaning-secondary: #e7d7bd;
+}
+
+[data-reader-theme="lavender"] {
+  --meaning-surface: #352a47;
+  --meaning-foreground: #f6f1fd;
+  --meaning-border: #a793c9;
+  --meaning-label: #d9c3ec;
+  --meaning-secondary: #ddd4e8;
 }
 
 [data-reader-theme="night"] {

@@ -34,11 +34,46 @@ const readerThemes = [
   { id: "paper", label: "Warm paper", color: "#f6efe2" },
   { id: "sage", label: "Soft sage", color: "#edf1e8" },
   { id: "sepia", label: "Sepia", color: "#f0e2c9" },
+  { id: "lavender", label: "Lavender", color: "#ece6f6" },
   { id: "night", label: "Night", color: "#222a25" },
 ] as const;
 
 type ReaderTheme = (typeof readerThemes)[number]["id"];
 const readerThemeStorageKey = "smartreader-reader-theme";
+
+const readerFonts = [
+  { id: "georgia", label: "Georgia" },
+  { id: "literata", label: "Literata" },
+  { id: "lora", label: "Lora" },
+  { id: "merriweather", label: "Merriweather" },
+] as const;
+
+type ReaderFont = (typeof readerFonts)[number]["id"];
+const readerFontStorageKey = "smartreader-reader-font";
+
+function isReaderFont(value: string | null): value is ReaderFont {
+  return readerFonts.some((font) => font.id === value);
+}
+
+const readerFontChangeEvent = "smartreader-reader-font-change";
+
+function subscribeToReaderFont(onChange: () => void) {
+  window.addEventListener(readerFontChangeEvent, onChange);
+  window.addEventListener("storage", onChange);
+  return () => {
+    window.removeEventListener(readerFontChangeEvent, onChange);
+    window.removeEventListener("storage", onChange);
+  };
+}
+
+function getReaderFontSnapshot(): ReaderFont {
+  const savedFont = window.localStorage.getItem(readerFontStorageKey);
+  return isReaderFont(savedFont) ? savedFont : "georgia";
+}
+
+function getServerReaderFontSnapshot(): ReaderFont {
+  return "georgia";
+}
 const pageThemeStorageKey = "smartreader-page-theme";
 const readerThemeChangeEvent = "smartreader-reader-theme-change";
 
@@ -95,6 +130,11 @@ export function ReaderView({
   onNotice,
 }: ReaderViewProps) {
   const [fontSize, setFontSize] = useState(19);
+  const fontFamily = useSyncExternalStore(
+    subscribeToReaderFont,
+    getReaderFontSnapshot,
+    getServerReaderFontSnapshot,
+  );
   const [pageIndex, setPageIndex] = useState(() =>
     Math.min(
       Math.max(0, initialPageIndex),
@@ -352,6 +392,11 @@ export function ReaderView({
     window.dispatchEvent(new Event(readerThemeChangeEvent));
   }
 
+  function selectReaderFont(font: ReaderFont) {
+    window.localStorage.setItem(readerFontStorageKey, font);
+    window.dispatchEvent(new Event(readerFontChangeEvent));
+  }
+
   function startFontSizeHold() {
     if (fontHoldTimerRef.current !== null) {
       window.clearTimeout(fontHoldTimerRef.current);
@@ -508,6 +553,27 @@ export function ReaderView({
           </div>
           <span className="settings-divider" />
           <label className="settings-language-control">
+            <span>Font</span>
+            <select
+              className="reader-language-select"
+              aria-label="Reader font"
+              value={fontFamily}
+              onChange={(event) => {
+                const font = event.target.value;
+                if (isReaderFont(font)) {
+                  selectReaderFont(font);
+                }
+              }}
+            >
+              {readerFonts.map((font) => (
+                <option key={font.id} value={font.id}>
+                  {font.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <span className="settings-divider" />
+          <label className="settings-language-control">
             <span>Meaning</span>
             <select
               className="reader-language-select"
@@ -594,6 +660,7 @@ export function ReaderView({
         <motion.article
           className="reading-paper"
           data-page-theme={pageTheme}
+          data-font={fontFamily}
           key={currentPage.pageNumber}
           initial={
             pageTurnDirection && !prefersReducedMotion
