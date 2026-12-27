@@ -1252,6 +1252,42 @@ button:disabled {
   transform-style: preserve-3d;
 }
 
+.reading-paper[data-page-theme="paper"] {
+  --reader-paper: #fffaf0;
+  --reader-ink: #37332b;
+  --reader-heading: #302b22;
+  --reader-muted: #817766;
+  --reader-border: #ded3c0;
+  --reader-accent: #9a603c;
+}
+
+.reading-paper[data-page-theme="sage"] {
+  --reader-paper: #edf1e8;
+  --reader-ink: #333c34;
+  --reader-heading: #28352b;
+  --reader-muted: #718071;
+  --reader-border: #d5dfd1;
+  --reader-accent: #4c6a50;
+}
+
+.reading-paper[data-page-theme="sepia"] {
+  --reader-paper: #fff1db;
+  --reader-ink: #493b2d;
+  --reader-heading: #3f3022;
+  --reader-muted: #8a755b;
+  --reader-border: #d8c3a2;
+  --reader-accent: #9a6c35;
+}
+
+.reading-paper[data-page-theme="night"] {
+  --reader-paper: #202b27;
+  --reader-ink: #e0e3d8;
+  --reader-heading: #f2eddf;
+  --reader-muted: #a3ada2;
+  --reader-border: #39463f;
+  --reader-accent: #c2a36a;
+}
+
 .reading-paper::before {
   position: absolute;
   top: 0;
@@ -1528,9 +1564,54 @@ button:disabled {
   cursor: pointer;
 }
 
+.footer-font-size-trigger {
+  display: none;
+}
+
 .page-controls button:hover:not(:disabled) {
   border-color: #d4e2d2;
   background: #edf4ec;
+}
+
+.quick-font-size {
+  position: fixed;
+  z-index: 45;
+  right: 24px;
+  bottom: 24px;
+  display: grid;
+  width: min(320px, calc(100vw - 28px));
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 13px;
+  padding: 11px 14px;
+  border: 1px solid var(--reader-border);
+  border-radius: 16px;
+  background: var(--reader-paper);
+  box-shadow: 0 14px 34px rgb(31 38 31 / 20%);
+  color: var(--reader-control-ink);
+}
+
+.quick-font-size-slider {
+  display: flex;
+  align-items: center;
+}
+
+.quick-font-size-slider input {
+  width: 100%;
+  accent-color: var(--reader-accent);
+  touch-action: pan-x;
+}
+
+.quick-font-size-value {
+  min-width: 38px;
+  color: var(--reader-control-ink);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.immersive-corner-control {
+  display: none;
 }
 
 .reader-empty-state {
@@ -2147,7 +2228,7 @@ button:disabled {
   }
 
   .reader-page.is-immersive .reader-topbar {
-    top: 0;
+    display: none;
   }
 
   .app-frame.is-mobile-reading .reader-topbar {
@@ -2286,6 +2367,7 @@ button:disabled {
   }
 
   .reader-page.is-immersive .reader-workspace {
+    padding-top: 80px;
     padding-bottom: 118px;
   }
 
@@ -2315,12 +2397,68 @@ button:disabled {
     border-radius: 14px;
   }
 
+  .page-controls .footer-font-size-trigger {
+    display: grid;
+  }
+
+  .quick-font-size {
+    right: 14px;
+    bottom: calc(78px + env(safe-area-inset-bottom));
+    left: 14px;
+    width: auto;
+  }
+
+  .immersive-corner-control {
+    position: fixed;
+    z-index: 60;
+    top: env(safe-area-inset-top);
+    right: env(safe-area-inset-right);
+    display: grid;
+    width: 54px;
+    height: 54px;
+    place-items: start end;
+    padding: 6px;
+    border-radius: 0 0 0 22px;
+    background: color-mix(in srgb, var(--reader-background) 82%, transparent);
+    backdrop-filter: blur(10px);
+  }
+
+  .immersive-exit-button {
+    display: grid;
+    width: 42px;
+    height: 42px;
+    place-items: center;
+    border: 1px solid var(--reader-border);
+    border-radius: 14px;
+    background: var(--reader-paper);
+    color: var(--reader-control-ink);
+    opacity: 0;
+    pointer-events: none;
+    transform: translate(4px, -4px);
+    transition:
+      opacity 160ms ease,
+      transform 160ms ease;
+  }
+
+  .immersive-corner-control:hover .immersive-exit-button,
+  .immersive-corner-control:focus-within .immersive-exit-button,
+  .immersive-corner-control.is-visible .immersive-exit-button {
+    opacity: 1;
+    pointer-events: auto;
+    transform: translate(0, 0);
+  }
+
   .mark-read-button {
     display: none;
   }
 
   .dictionary-callout {
+    width: max-content;
+    max-width: min(320px, calc(100vw - 28px));
     max-height: min(36vh, 260px);
+    padding: 10px 13px;
+    border-radius: 14px 14px 14px 4px;
+    font-size: 13px;
   }
 
   .app-toast {

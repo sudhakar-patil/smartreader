@@ -39,6 +39,7 @@ const readerThemes = [
 
 type ReaderTheme = (typeof readerThemes)[number]["id"];
 const readerThemeStorageKey = "smartreader-reader-theme";
+const pageThemeStorageKey = "smartreader-page-theme";
 const readerThemeChangeEvent = "smartreader-reader-theme-change";
 
 function isReaderTheme(value: string | null): value is ReaderTheme {
@@ -57,6 +58,11 @@ function subscribeToReaderTheme(onChange: () => void) {
 function getReaderThemeSnapshot(): ReaderTheme {
   const savedTheme = window.localStorage.getItem(readerThemeStorageKey);
   return isReaderTheme(savedTheme) ? savedTheme : "paper";
+}
+
+function getPageThemeSnapshot(): ReaderTheme {
+  const savedTheme = window.localStorage.getItem(pageThemeStorageKey);
+  return isReaderTheme(savedTheme) ? savedTheme : getReaderThemeSnapshot();
 }
 
 function getServerReaderThemeSnapshot(): ReaderTheme {
@@ -101,12 +107,22 @@ export function ReaderView({
     getReaderThemeSnapshot,
     getServerReaderThemeSnapshot,
   );
+  const pageTheme = useSyncExternalStore(
+    subscribeToReaderTheme,
+    getPageThemeSnapshot,
+    getServerReaderThemeSnapshot,
+  );
   const prefersReducedMotion = useReducedMotion();
+  const [showQuickFontSlider, setShowQuickFontSlider] = useState(false);
+  const [showImmersiveExit, setShowImmersiveExit] = useState(false);
   const [pageTurnDirection, setPageTurnDirection] = useState<
     "next" | "previous" | null
   >(null);
   const pendingLookupTimerRef = useRef<number | null>(null);
   const pageTurnTimerRef = useRef<number | null>(null);
+  const fontHoldTimerRef = useRef<number | null>(null);
+  const immersiveExitTimerRef = useRef<number | null>(null);
+  const suppressFontClickRef = useRef(false);
   const touchStartRef = useRef<{
     x: number;
     y: number;
@@ -133,9 +149,39 @@ export function ReaderView({
       if (pageTurnTimerRef.current !== null) {
         window.clearTimeout(pageTurnTimerRef.current);
       }
+      if (fontHoldTimerRef.current !== null) {
+        window.clearTimeout(fontHoldTimerRef.current);
+      }
+      if (immersiveExitTimerRef.current !== null) {
+        window.clearTimeout(immersiveExitTimerRef.current);
+      }
     },
     [],
   );
+
+  useEffect(() => {
+    if (!showQuickFontSlider) return;
+
+    function handlePointerDown(event: PointerEvent) {
+      if (
+        event.target instanceof Element &&
+        !event.target.closest(".quick-font-size, .font-size-trigger")
+      ) {
+        setShowQuickFontSlider(false);
+      }
+    }
+
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") setShowQuickFontSlider(false);
+    }
+
+    window.document.addEventListener("pointerdown", handlePointerDown);
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      window.document.removeEventListener("pointerdown", handlePointerDown);
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [showQuickFontSlider]);
 
   if (!currentPage) {
     return (
@@ -261,6 +307,7 @@ export function ReaderView({
     );
     if (nextIndex === pageIndex) return;
 
+    setShowQuickFontSlider(false);
     if (pageTurnTimerRef.current !== null) {
       window.clearTimeout(pageTurnTimerRef.current);
     }
@@ -285,9 +332,64 @@ export function ReaderView({
     );
   }
 
+  function cyclePageTheme() {
+    const currentThemeIndex = readerThemes.findIndex(
+      (theme) => theme.id === pageTheme,
+    );
+    selectPageTheme(
+      readerThemes[(currentThemeIndex + 1) % readerThemes.length].id,
+    );
+  }
+
   function selectReaderTheme(theme: ReaderTheme) {
     window.localStorage.setItem(readerThemeStorageKey, theme);
+    window.localStorage.setItem(pageThemeStorageKey, theme);
     window.dispatchEvent(new Event(readerThemeChangeEvent));
+  }
+
+  function selectPageTheme(theme: ReaderTheme) {
+    window.localStorage.setItem(pageThemeStorageKey, theme);
+    window.dispatchEvent(new Event(readerThemeChangeEvent));
+  }
+
+  function startFontSizeHold() {
+    if (fontHoldTimerRef.current !== null) {
+      window.clearTimeout(fontHoldTimerRef.current);
+    }
+    suppressFontClickRef.current = false;
+    fontHoldTimerRef.current = window.setTimeout(() => {
+      fontHoldTimerRef.current = null;
+      suppressFontClickRef.current = true;
+      setShowSettings(false);
+      setShowQuickFontSlider(true);
+    }, 450);
+  }
+
+  function endFontSizeHold() {
+    if (fontHoldTimerRef.current !== null) {
+      window.clearTimeout(fontHoldTimerRef.current);
+      fontHoldTimerRef.current = null;
+    }
+  }
+
+  function handleFontSizeButtonClick() {
+    if (suppressFontClickRef.current) {
+      suppressFontClickRef.current = false;
+      return;
+    }
+    setShowQuickFontSlider(false);
+    setShowSettings((current) => !current);
+  }
+
+  function revealImmersiveExit() {
+    setShowImmersiveExit(true);
+    if (immersiveExitTimerRef.current !== null) {
+      window.clearTimeout(immersiveExitTimerRef.current);
+    }
+    immersiveExitTimerRef.current = window.setTimeout(() => {
+      setShowImmersiveExit(false);
+      immersiveExitTimerRef.current = null;
+    }, 3000);
   }
 
   function handlePaperCornerClick(event: MouseEvent<HTMLElement>) {
@@ -298,7 +400,7 @@ export function ReaderView({
     const nearHorizontalEdge =
       x <= 36 || bounds.width - x <= 36;
     const nearVerticalEdge = y <= 36 || bounds.height - y <= 36;
-    if (nearHorizontalEdge && nearVerticalEdge) cycleReaderTheme();
+    if (nearHorizontalEdge && nearVerticalEdge) cyclePageTheme();
   }
 
   return (
@@ -340,16 +442,26 @@ export function ReaderView({
                 : "Enter full-screen reading"
             }
             aria-pressed={isImmersive}
-            onClick={() => onToggleImmersive(!isImmersive)}
+            onClick={() => {
+              setShowSettings(false);
+              setShowQuickFontSlider(false);
+              onToggleImmersive(!isImmersive);
+            }}
             whileTap={prefersReducedMotion ? undefined : { scale: 0.92 }}
           >
             {isImmersive ? <Minimize size={17} /> : <Maximize size={17} />}
           </motion.button>
           <motion.button
-            className={`reader-tool-button${showSettings ? " is-active" : ""}`}
+            className={`reader-tool-button font-size-trigger reader-toolbar-font-button${showSettings ? " is-active" : ""}`}
             aria-label="Reading settings"
             aria-expanded={showSettings}
-            onClick={() => setShowSettings((current) => !current)}
+            onPointerDown={startFontSizeHold}
+            onPointerUp={endFontSizeHold}
+            onPointerCancel={() => {
+              endFontSizeHold();
+              suppressFontClickRef.current = false;
+            }}
+            onClick={handleFontSizeButtonClick}
             whileTap={prefersReducedMotion ? undefined : { scale: 0.92 }}
           >
             <Type size={18} />
@@ -362,8 +474,8 @@ export function ReaderView({
           <span>Text size</span>
           <motion.button
             aria-label="Decrease text size"
-            disabled={fontSize <= 17}
-            onClick={() => setFontSize((size) => Math.max(17, size - 1))}
+            disabled={fontSize <= 16}
+            onClick={() => setFontSize((size) => Math.max(16, size - 1))}
             whileTap={prefersReducedMotion ? undefined : { scale: 0.92 }}
           >
             <Minus size={15} />
@@ -371,8 +483,8 @@ export function ReaderView({
           <span className="font-size-value">{fontSize}px</span>
           <motion.button
             aria-label="Increase text size"
-            disabled={fontSize >= 24}
-            onClick={() => setFontSize((size) => Math.min(24, size + 1))}
+            disabled={fontSize >= 32}
+            onClick={() => setFontSize((size) => Math.min(32, size + 1))}
             whileTap={prefersReducedMotion ? undefined : { scale: 0.92 }}
           >
             <Plus size={15} />
@@ -420,6 +532,56 @@ export function ReaderView({
         </div>
       ) : null}
 
+      {showQuickFontSlider ? (
+        <motion.div
+          className="quick-font-size"
+          role="group"
+          aria-label="Quick text size"
+          initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={prefersReducedMotion ? { duration: 0.12 } : undefined}
+        >
+          <Type size={17} aria-hidden="true" />
+          <label className="quick-font-size-slider">
+            <span className="sr-only">Text size</span>
+            <input
+              aria-label="Text size"
+              type="range"
+              min="16"
+              max="32"
+              step="1"
+              value={fontSize}
+              onChange={(event) => setFontSize(Number(event.target.value))}
+            />
+          </label>
+          <output className="quick-font-size-value">{fontSize}px</output>
+        </motion.div>
+      ) : null}
+
+      {isImmersive ? (
+        <div
+          className={`immersive-corner-control${showImmersiveExit ? " is-visible" : ""}`}
+          onPointerEnter={() => setShowImmersiveExit(true)}
+          onPointerLeave={(event) => {
+            if (event.pointerType !== "touch") setShowImmersiveExit(false);
+          }}
+          onTouchStart={revealImmersiveExit}
+        >
+          <motion.button
+            className="immersive-exit-button"
+            aria-label="Exit full-screen reading"
+            onClick={() => {
+              setShowImmersiveExit(false);
+              onToggleImmersive(false);
+            }}
+            whileTap={prefersReducedMotion ? undefined : { scale: 0.92 }}
+            type="button"
+          >
+            <Minimize size={18} />
+          </motion.button>
+        </div>
+      ) : null}
+
       <div className="reader-workspace">
         <aside className="reader-margin-note">
           <span className="margin-note-icon">
@@ -431,6 +593,7 @@ export function ReaderView({
 
         <motion.article
           className="reading-paper"
+          data-page-theme={pageTheme}
           key={currentPage.pageNumber}
           initial={
             pageTurnDirection && !prefersReducedMotion
@@ -455,8 +618,8 @@ export function ReaderView({
         >
           <motion.button
             className="paper-theme-corner"
-            aria-label={`Change page theme. Current theme: ${readerThemes.find((theme) => theme.id === readerTheme)?.label}`}
-            onClick={cycleReaderTheme}
+            aria-label={`Change page color. Current color: ${readerThemes.find((theme) => theme.id === pageTheme)?.label}`}
+            onClick={cyclePageTheme}
             whileTap={prefersReducedMotion ? undefined : { scale: 0.9 }}
             title="Change page theme"
             type="button"
@@ -539,6 +702,20 @@ export function ReaderView({
           />
         </div>
         <div className="page-controls" aria-label="PDF page controls">
+          <motion.button
+            className="font-size-trigger footer-font-size-trigger"
+            aria-label="Text size. Press and hold for quick adjustment."
+            onPointerDown={startFontSizeHold}
+            onPointerUp={endFontSizeHold}
+            onPointerCancel={() => {
+              endFontSizeHold();
+              suppressFontClickRef.current = false;
+            }}
+            onClick={handleFontSizeButtonClick}
+            whileTap={prefersReducedMotion ? undefined : { scale: 0.92 }}
+          >
+            <Type size={17} />
+          </motion.button>
           <motion.button
             aria-label="Previous page"
             disabled={pageIndex === 0}
