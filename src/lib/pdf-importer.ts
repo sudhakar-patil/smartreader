@@ -19,6 +19,9 @@ export type ImportedPdf = {
 type PdfTextItem = {
   str: string;
   hasEOL?: boolean;
+  width?: number;
+  height?: number;
+  transform?: number[];
 };
 
 function isPdfTextItem(item: unknown): item is PdfTextItem {
@@ -36,7 +39,13 @@ function splitIntoParagraphs(
 ): ReaderParagraph[] {
   const sections = pageText
     .split(/\n\s*\n/)
-    .map((section) => section.replace(/[ \t]*\n[ \t]*/g, " ").replace(/\s+/g, " ").trim())
+    .map((section) =>
+      section
+        .replace(/-\n([a-z])/g, (_match, letter: string) => letter)
+        .replace(/[ \t]*\n[ \t]*/g, " ")
+        .replace(/\s+/g, " ")
+        .trim(),
+    )
     .filter(Boolean);
 
   const paragraphs: ReaderParagraph[] = [];
@@ -73,22 +82,121 @@ function splitIntoParagraphs(
 }
 
 function buildPageText(items: unknown[]) {
-  const lines: string[] = [];
-  let line = "";
+  type PositionedLine = {
+    text: string;
+    y: number;
+    height: number;
+  };
 
-  for (const item of items) {
-    if (!isPdfTextItem(item) || !item.str) continue;
-    line += item.str;
+  const normalizedItems = items
+    .filter(isPdfTextItem)
+    .filter((item) => item.str.trim().length > 0)
+    .map((item) => ({
+      str: item.str
+        .replace(/\u00a0/g, " ")
+        .replace(/\u00ad/g, "")
+        .replace(/[\u200b-\u200d]/g, ""),
+      hasEOL: item.hasEOL,
+      width: item.width ?? 0,
+      height: item.height ?? 10,
+      x: item.transform?.[4] ?? 0,
+      y: item.transform?.[5] ?? 0,
+    }));
+
+  const lines: PositionedLine[] = [];
+  let lineText = "";
+  let lineY = 0;
+  let lineHeight = 10;
+  let previousItem:
+    | {
+        str: string;
+        width: number;
+        height: number;
+        x: number;
+        y: number;
+      }
+    | undefined;
+
+  const flushLine = () => {
+    if (lineText.trim()) {
+      lines.push({
+        text: lineText.replace(/[ \t]+/g, " ").trim(),
+        y: lineY,
+        height: lineHeight,
+      });
+    }
+    lineText = "";
+  };
+
+  for (const item of normalizedItems) {
+    const lineBreakFromGeometry =
+      previousItem &&
+      Math.abs(item.y - previousItem.y) >
+        Math.max(3, lineHeight * 0.55);
+
+    if (lineBreakFromGeometry) flushLine();
+
+    if (!lineText) {
+      lineY = item.y;
+      lineHeight = item.height;
+    } else if (previousItem) {
+      const previousEnd = previousItem.x + previousItem.width;
+      const gap = item.x - previousEnd;
+      const fontSize = Math.max(previousItem.height, item.height);
+
+      if (
+        gap > Math.max(0.8, fontSize * 0.18) &&
+        !lineText.endsWith(" ") &&
+        !item.str.startsWith(" ")
+      ) {
+        lineText += " ";
+      } else if (
+        previousItem.str.endsWith("-") &&
+        /^[a-z]/.test(item.str)
+      ) {
+        lineText = lineText.replace(/-$/, "");
+      }
+    }
+
+    lineText += item.str;
+    lineHeight = Math.max(lineHeight, item.height);
+
     if (item.hasEOL) {
-      if (line.trim()) lines.push(line.trim());
-      line = "";
-    } else if (!/\s$/.test(item.str)) {
-      line += " ";
+      flushLine();
+      previousItem = undefined;
+    } else {
+      previousItem = item;
     }
   }
 
-  if (line.trim()) lines.push(line.trim());
-  return lines.join("\n");
+  flushLine();
+
+  const output: string[] = [];
+  for (let index = 0; index < lines.length; index += 1) {
+    const current = lines[index];
+    if (index === 0) {
+      output.push(current.text);
+      continue;
+    }
+
+    const previous = lines[index - 1];
+    const verticalGap = previous.y - current.y;
+    const threshold = Math.max(previous.height, current.height) * 1.8;
+
+    if (verticalGap > threshold) {
+      output.push("", current.text);
+    } else if (
+      previous.text.endsWith("-") &&
+      /^[a-z]/.test(current.text)
+    ) {
+      output[output.length - 1] =
+        `${previous.text.slice(0, -1)}${current.text}`;
+    } else {
+      output.push(current.text);
+    }
+  }
+
+  return output.join("\n");
 }
 
 function validatePdfBytes(bytes: Uint8Array) {
